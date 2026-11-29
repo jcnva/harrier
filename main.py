@@ -38,7 +38,7 @@ def load_ebird_zip(uploaded_file) -> pd.DataFrame:
 
     # Exclude non-species entries (spuhs, slashes, hybrids) if desired, or keep all:
     # Uncomment the line below to filter strictly to true species:
-    # df = df[~df["Common Name"].str.contains(r"sp\.|/| x ", regex=True, na=False)]
+    df = df[~df["Common Name"].str.contains(r"sp\.|/| x ", regex=True, na=False)]
 
     return df
 
