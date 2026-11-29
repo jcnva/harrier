@@ -187,12 +187,3 @@ with col_results:
             hide_index=True,
             height=420,
         )
-
-        # CSV download of filtered species list
-        csv_export = species_summary.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label="Download Species List (CSV)",
-            data=csv_export,
-            file_name=f"ebird_species_{radius_miles}mi.csv",
-            mime="text/csv",
-        )
