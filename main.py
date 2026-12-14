@@ -1,3 +1,4 @@
+import re
 import zipfile
 import numpy as np
 import pandas as pd
@@ -7,10 +8,15 @@ from streamlit_folium import st_folium
 
 st.set_page_config(
     page_title="Harrier", layout="wide", page_icon='harrier.png',
-    menu_items={'about': '**v1.0.0**\n\nhttps://github.com/jcnva/harrier\n\nCopyright © 2026 Jonathan Casanova'}
+    menu_items={'about': '**v1.0.1**\n\nhttps://github.com/jcnva/harrier\n\nCopyright © 2026 Jonathan Casanova'}
 )
 st.logo(image='harrier.png', size='large')
 st.title("eBird Observations by Radius")
+
+def strip_subspecies_common_name(name: str) -> str:
+    """Remove trailing (...) or [...] subspecies/group qualifiers from a common name."""
+    cleaned = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]\s*$", "", str(name).strip())
+    return cleaned.strip()
 
 @st.cache_data
 def load_ebird_zip(uploaded_file) -> pd.DataFrame:
@@ -39,6 +45,9 @@ def load_ebird_zip(uploaded_file) -> pd.DataFrame:
     # Exclude non-species entries (spuhs, slashes, hybrids) if desired, or keep all:
     # Uncomment the line below to filter strictly to true species:
     df = df[~df["Common Name"].str.contains(r"sp\.|/| x ", regex=True, na=False)]
+
+    # Lump subspecies
+    df["Common Name"] = df["Common Name"].map(strip_subspecies_common_name)
 
     return df
 
@@ -168,12 +177,12 @@ with col_results:
             "Closest (mi)": ("Distance (mi)", lambda s: round(s.min(), 2)),
         }
         if "Date" in nearby_df.columns:
-            agg_dict["Most Recent"] = ("Date", "max")
+            agg_dict["First seen"] = ("Date", "min")
 
         species_summary = (
             nearby_df.groupby("Common Name", as_index=False)
             .agg(**agg_dict)
-            .sort_values(by=["Checklists", "Common Name"], ascending=[False, True])
+            .sort_values(by=["First seen", "Common Name"], ascending=[False, True])
         )
 
         # Metric cards
