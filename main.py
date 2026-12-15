@@ -8,7 +8,7 @@ from streamlit_folium import st_folium
 
 st.set_page_config(
     page_title="Harrier", layout="wide", page_icon='harrier.png',
-    menu_items={'about': '**v1.0.2**\n\nhttps://github.com/jcnva/harrier\n\nCopyright © 2026 Jonathan Casanova'}
+    menu_items={'about': '**v1.0.3**\n\nhttps://github.com/jcnva/harrier\n\nCopyright © 2026 Jonathan Casanova'}
 )
 st.logo(image='harrier.png', size='large')
 st.title("eBird Observations by Radius")
@@ -37,6 +37,15 @@ def extract_coords_from_details(text: object) -> list[tuple[float, float]]:
             coords.append((lat, lon))
 
     return coords
+
+
+def extract_priority_detail_coords(row: pd.Series) -> list[tuple[float, float]]:
+    for col in ("Observation Details", "Checklist Comments"):
+        if col in row.index:
+            coords = extract_coords_from_details(row[col])
+            if coords:
+                return coords
+    return []
 
 
 @st.cache_data
@@ -70,9 +79,9 @@ def load_ebird_zip(uploaded_file) -> pd.DataFrame:
     # Lump subspecies:
     df["Common Name"] = df["Common Name"].map(strip_subspecies_common_name)
 
-    # Parse any DD/DMS coordinates in Observation Details
+    # Parse any DD coordinates in Observation Details
     details_col = "Observation Details"
-    df["_detail_coords"] = df[details_col].map(extract_coords_from_details)
+    df["_detail_coords"] = df.apply(extract_priority_detail_coords, axis=1)
 
     return df
 
@@ -125,7 +134,6 @@ def min_distance_including_details(
     return np.minimum(primary_dist, best_detail)
 
 
- # --- Sidebar Controls ---
 # --- Sidebar Controls ---
 with st.sidebar:
     st.title("Harrier")
@@ -198,6 +206,7 @@ with col_map:
         fill=True,
         fill_color="#1f77b4",
         fill_opacity=0.15,
+        interactive=False
     ).add_to(m)
 
     map_data = st_folium(m, height=550, width="100%", key="ebird_map")
