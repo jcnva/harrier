@@ -8,15 +8,36 @@ from streamlit_folium import st_folium
 
 st.set_page_config(
     page_title="Harrier", layout="wide", page_icon='harrier.png',
-    menu_items={'about': '**v1.0.1**\n\nhttps://github.com/jcnva/harrier\n\nCopyright © 2026 Jonathan Casanova'}
+    menu_items={'about': '**v1.0.2**\n\nhttps://github.com/jcnva/harrier\n\nCopyright © 2026 Jonathan Casanova'}
 )
 st.logo(image='harrier.png', size='large')
 st.title("eBird Observations by Radius")
+
+# --- DD Coordinate Pair Extraction from Observation Details ---
+DD_PAIR_PATTERN = re.compile(
+    r"(?<![\w.-])(?P<lat>[+-]?\d{1,2}\.\d+)\s*,\s*(?P<lon>[+-]?\d{1,3}\.\d+)(?![\w.-])"
+)
 
 def strip_subspecies_common_name(name: str) -> str:
     """Remove trailing (...) or [...] subspecies/group qualifiers from a common name."""
     cleaned = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]\s*$", "", str(name).strip())
     return cleaned.strip()
+
+
+def extract_coords_from_details(text: object) -> list[tuple[float, float]]:
+    """Extract (lat, lon) decimal pairs like `32.9317, -117.2435` from text."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+
+    coords: list[tuple[float, float]] = []
+    for m in DD_PAIR_PATTERN.finditer(text):
+        lat = float(m.group("lat"))
+        lon = float(m.group("lon"))
+        if -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
+            coords.append((lat, lon))
+
+    return coords
+
 
 @st.cache_data
 def load_ebird_zip(uploaded_file) -> pd.DataFrame:
@@ -46,8 +67,12 @@ def load_ebird_zip(uploaded_file) -> pd.DataFrame:
     # Uncomment the line below to filter strictly to true species:
     df = df[~df["Common Name"].str.contains(r"sp\.|/| x ", regex=True, na=False)]
 
-    # Lump subspecies
+    # Lump subspecies:
     df["Common Name"] = df["Common Name"].map(strip_subspecies_common_name)
+
+    # Parse any DD/DMS coordinates in Observation Details
+    details_col = "Observation Details"
+    df["_detail_coords"] = df[details_col].map(extract_coords_from_details)
 
     return df
 
@@ -68,7 +93,39 @@ def haversine_miles(lat1: float, lon1: float, lat2: np.ndarray, lon2: np.ndarray
     c = 2 * np.arcsin(np.sqrt(a))
     return earth_radius_miles * c
 
+def min_distance_including_details(
+    sel_lat: float, sel_lon: float, df: pd.DataFrame
+) -> np.ndarray:
+    """Return the minimum distance (miles) from primary coords or any parsed detail coords."""
+    primary_dist = haversine_miles(
+        sel_lat, sel_lon, df["Latitude"].to_numpy(), df["Longitude"].to_numpy()
+    )
 
+    detail_lists = df["_detail_coords"].tolist()
+    has_details = any(len(c) > 0 for c in detail_lists)
+    if not has_details:
+        return primary_dist
+
+    flat_lats = []
+    flat_lons = []
+    row_indices = []
+    for idx, coord_list in enumerate(detail_lists):
+        for d_lat, d_lon in coord_list:
+            flat_lats.append(d_lat)
+            flat_lons.append(d_lon)
+            row_indices.append(idx)
+
+    detail_dists = haversine_miles(
+        sel_lat, sel_lon, np.array(flat_lats, dtype=float), np.array(flat_lons, dtype=float)
+    )
+
+    best_detail = np.full(len(df), np.inf, dtype=float)
+    np.minimum.at(best_detail, np.array(row_indices, dtype=int), detail_dists)
+
+    return np.minimum(primary_dist, best_detail)
+
+
+ # --- Sidebar Controls ---
 # --- Sidebar Controls ---
 with st.sidebar:
     st.title("Harrier")
@@ -155,9 +212,7 @@ with col_map:
 
 # --- Filter & Aggregate Species within Radius ---
 sel_lat, sel_lon = st.session_state.selected_point
-distances = haversine_miles(
-    sel_lat, sel_lon, df["Latitude"].to_numpy(), df["Longitude"].to_numpy()
-)
+distances = min_distance_including_details(sel_lat, sel_lon, df)
 nearby_df = df[distances <= radius_miles].copy()
 nearby_df["Distance (mi)"] = distances[distances <= radius_miles]
 
@@ -173,11 +228,11 @@ with col_results:
         # Aggregate per species
         agg_dict = {
             "Scientific Name": ("Scientific Name", "first"),
-            "Checklists": ("Submission ID", "nunique") if "Submission ID" in nearby_df.columns else ("Common Name", "count"),
+            "Checklists": ("Submission ID", "nunique"),
             "Closest (mi)": ("Distance (mi)", lambda s: round(s.min(), 2)),
         }
-        if "Date" in nearby_df.columns:
-            agg_dict["First seen"] = ("Date", "min")
+
+        agg_dict["First seen"] = ("Date", "min")
 
         species_summary = (
             nearby_df.groupby("Common Name", as_index=False)
